@@ -1,0 +1,541 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 200
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'rithunandim@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isEnrolledStudent() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/enrollments/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/enrollments/$(request.auth.token.email.lower())).data.status == 'active';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'accessStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'accessStatus', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.accessStatus in ['active', 'suspended']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'addedBy', 'createdAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEnrolledEmail(data) {
+      return data.keys().hasAll(['email', 'studentName', 'note', 'status', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'studentName', 'note', 'status', 'addedBy', 'createdAt', 'updatedAt'])
+        && isValidEmailId(data.email)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.note is string && data.note.size() <= 300
+        && data.status in ['active', 'revoked']
+        && data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContactSettings(data) {
+      return data.keys().hasAll(['contactPhone', 'whatsappNumber', 'supportEmail', 'contactMessage', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['contactPhone', 'whatsappNumber', 'supportEmail', 'contactMessage', 'updatedBy', 'updatedAt'])
+        && data.contactPhone is string && data.contactPhone.size() <= 30
+        && data.whatsappNumber is string && data.whatsappNumber.size() <= 30
+        && data.supportEmail is string && data.supportEmail.size() <= 200
+        && data.contactMessage is string && data.contactMessage.size() <= 500
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportThread(data) {
+      return data.keys().hasAll(['uid', 'userEmail', 'userName', 'category', 'status', 'lastMessage', 'lastSenderRole', 'unreadByAdmin', 'unreadByUser', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'userEmail', 'userName', 'category', 'status', 'lastMessage', 'lastSenderRole', 'unreadByAdmin', 'unreadByUser', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
+        && data.category in ['access_request', 'class_issue', 'general']
+        && data.status in ['open', 'resolved']
+        && data.lastMessage is string && data.lastMessage.size() >= 1 && data.lastMessage.size() <= 500
+        && data.lastSenderRole in ['user', 'admin']
+        && data.unreadByAdmin is bool
+        && data.unreadByUser is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportMessage(data) {
+      return data.keys().hasAll(['threadUid', 'senderUid', 'senderRole', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['threadUid', 'senderUid', 'senderRole', 'senderName', 'text', 'createdAt'])
+        && data.threadUid is string && data.threadUid.size() >= 1 && data.threadUid.size() <= 128 && data.threadUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 && data.senderUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.senderRole in ['user', 'admin']
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['id', 'title', 'malayalamTitle', 'category', 'description', 'chapterCount', 'sortOrder', 'priceLabel', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'malayalamTitle', 'category', 'description', 'chapterCount', 'sortOrder', 'priceLabel', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 2 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.malayalamTitle is string && data.malayalamTitle.size() >= 1 && data.malayalamTitle.size() <= 120
+        && data.category in ['Science', 'Mathematics', 'Humanities', 'Language']
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 500
+        && data.chapterCount is int && data.chapterCount >= 0 && data.chapterCount <= 100
+        && data.sortOrder is int && data.sortOrder >= 1 && data.sortOrder <= 100
+        && data.priceLabel is string && data.priceLabel.size() >= 1 && data.priceLabel.size() <= 40
+        && data.isActive is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClassLesson(data) {
+      return data.keys().hasAll(['subjectId', 'subjectTitle', 'chapterNumber', 'chapterTitle', 'title', 'description', 'videoUrl', 'notesUrl', 'duration', 'instructor', 'lessonOrder', 'isFreePreview', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['subjectId', 'subjectTitle', 'chapterNumber', 'chapterTitle', 'title', 'description', 'videoUrl', 'notesUrl', 'duration', 'instructor', 'lessonOrder', 'isFreePreview', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.subjectId is string && data.subjectId.size() >= 2 && data.subjectId.size() <= 64 && data.subjectId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.subjectTitle is string && data.subjectTitle.size() >= 2 && data.subjectTitle.size() <= 100
+        && data.chapterNumber is int && data.chapterNumber >= 1 && data.chapterNumber <= 100
+        && data.chapterTitle is string && data.chapterTitle.size() >= 2 && data.chapterTitle.size() <= 150
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 180
+        && data.description is string && data.description.size() <= 2000
+        && data.videoUrl is string && data.videoUrl.size() >= 8 && data.videoUrl.size() <= 600
+        && data.notesUrl is string && data.notesUrl.size() <= 600
+        && data.duration is string && data.duration.size() >= 2 && data.duration.size() <= 20
+        && data.instructor is string && data.instructor.size() >= 2 && data.instructor.size() <= 100
+        && data.lessonOrder is int && data.lessonOrder >= 1 && data.lessonOrder <= 500
+        && data.isFreePreview is bool
+        && data.status in ['published', 'draft']
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentProgress(data) {
+      return data.keys().hasAll(['userId', 'classId', 'subjectId', 'completed', 'completedAt'])
+        && data.keys().hasOnly(['userId', 'classId', 'subjectId', 'completed', 'completedAt'])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.classId is string && data.classId.size() >= 1 && data.classId.size() <= 128 && data.classId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.subjectId is string && data.subjectId.size() >= 2 && data.subjectId.size() <= 64 && data.subjectId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.completed is bool
+        && data.completedAt is timestamp;
+    }
+
+    function isValidDeviceSession(data) {
+      return data.keys().hasAll(['uid', 'email', 'deviceId', 'deviceLabel', 'lastActiveAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'deviceId', 'deviceLabel', 'lastActiveAt', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidEmailId(data.email)
+        && data.deviceId is string && data.deviceId.size() >= 8 && data.deviceId.size() <= 64 && data.deviceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 100
+        && data.lastActiveAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentReport(data) {
+      return data.keys().hasAll(['uid', 'studentEmail', 'studentName', 'reportType', 'subjectTitle', 'title', 'description', 'status', 'adminNote', 'resolvedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'studentEmail', 'studentName', 'reportType', 'subjectTitle', 'title', 'description', 'status', 'adminNote', 'resolvedBy', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidEmailId(data.studentEmail)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.reportType in ['complaint', 'video_error', 'audio_issue', 'notes_error', 'app_bug']
+        && data.subjectTitle is string && data.subjectTitle.size() <= 100
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 150
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 2000
+        && data.status in ['open', 'in_review', 'resolved']
+        && data.adminNote is string && data.adminNote.size() <= 1500
+        && data.resolvedBy is string && data.resolvedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && incoming().accessStatus == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().email == existing().email
+            && incoming().accessStatus == existing().accessStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if isValidId(adminId)
+        && isAdmin()
+        && isValidAdminUser(incoming())
+        && incoming().uid == adminId
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(adminId) && isAdmin() && adminId != request.auth.uid;
+    }
+
+    match /enrollments/{emailId} {
+      allow get: if isValidEmailId(emailId) && (
+        isAdmin() ||
+        (isVerifiedUser() && emailId == request.auth.token.email.lower())
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && resource.data.email == request.auth.token.email.lower()
+      );
+
+      allow create: if isValidEmailId(emailId)
+        && isAdmin()
+        && isValidEnrolledEmail(incoming())
+        && incoming().email == emailId
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidEmailId(emailId)
+        && isAdmin()
+        && isValidEnrolledEmail(incoming())
+        && incoming().email == existing().email
+        && incoming().addedBy == existing().addedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'note', 'status', 'updatedAt']);
+
+      allow delete: if isValidEmailId(emailId) && isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isSignedIn() && settingId == 'contact';
+      allow list: if isBootstrappedAdmin();
+
+      allow create, update: if settingId == 'contact'
+        && isAdmin()
+        && isValidContactSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    match /supportThreads/{threadId} {
+      allow get: if isValidId(threadId) && (isAdmin() || (isVerifiedUser() && threadId == request.auth.uid));
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(threadId)
+        && threadId == request.auth.uid
+        && isValidSupportThread(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().userEmail == request.auth.token.email.lower()
+        && incoming().status == 'open'
+        && incoming().lastSenderRole == 'user'
+        && incoming().unreadByAdmin == true
+        && incoming().unreadByUser == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidSupportThread(incoming())
+        && incoming().uid == existing().uid
+        && incoming().userEmail == existing().userEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'lastMessage', 'lastSenderRole', 'unreadByAdmin', 'unreadByUser', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(threadId)
+            && incoming().lastSenderRole == 'user'
+            && incoming().status == 'open'
+            && incoming().unreadByAdmin == true
+            && incoming().unreadByUser == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'userName', 'category', 'status', 'lastMessage', 'lastSenderRole', 'unreadByAdmin', 'unreadByUser', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(threadId)
+            && incoming().unreadByUser == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['unreadByUser', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(threadId) && isAdmin();
+
+      match /messages/{messageId} {
+        allow get: if isValidId(threadId) && isValidId(messageId) && (
+          isAdmin() ||
+          (isVerifiedUser() && existing().threadUid == request.auth.uid)
+        );
+        allow list: if isBootstrappedAdmin() || (
+          isVerifiedUser() && resource.data.threadUid == request.auth.uid
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(threadId)
+          && isValidId(messageId)
+          && isValidSupportMessage(incoming())
+          && incoming().threadUid == threadId
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/supportThreads/$(threadId))
+          && (
+            (isAdmin() && incoming().senderRole == 'admin') ||
+            (threadId == request.auth.uid && incoming().senderRole == 'user')
+          );
+
+        allow update: if false;
+        allow delete: if isValidId(threadId) && isValidId(messageId) && isAdmin();
+      }
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && (isAdmin() || (isEnrolledStudent() && resource.data.isActive == true));
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.isActive == true);
+
+      allow create: if isValidId(subjectId)
+        && isAdmin()
+        && isValidSubject(incoming())
+        && incoming().id == subjectId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(subjectId)
+        && isAdmin()
+        && isValidSubject(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'malayalamTitle', 'category', 'description',
+          'chapterCount', 'sortOrder', 'priceLabel', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(subjectId) && isAdmin();
+    }
+
+    match /classes/{classId} {
+      allow get: if isValidId(classId) && (isAdmin() || (isEnrolledStudent() && resource.data.status == 'published'));
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.status == 'published');
+
+      allow create: if isValidId(classId)
+        && isAdmin()
+        && isValidClassLesson(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+
+      allow update: if isValidId(classId)
+        && isAdmin()
+        && isValidClassLesson(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'subjectId', 'subjectTitle', 'chapterNumber', 'chapterTitle',
+          'title', 'description', 'videoUrl', 'notesUrl', 'duration',
+          'instructor', 'lessonOrder', 'isFreePreview', 'status', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(classId) && isAdmin();
+    }
+
+    match /progress/{progressId} {
+      allow get: if isValidId(progressId) && (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid));
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && (isAdmin() || isEnrolledStudent())
+        && isValidId(progressId)
+        && isValidStudentProgress(incoming())
+        && incoming().userId == request.auth.uid
+        && progressId == (request.auth.uid + '_' + incoming().classId)
+        && incoming().completedAt == request.time
+        && exists(/databases/$(database)/documents/classes/$(incoming().classId))
+        && exists(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+
+      allow update: if isVerifiedUser()
+        && (isAdmin() || isEnrolledStudent())
+        && isValidId(progressId)
+        && isValidStudentProgress(incoming())
+        && incoming().userId == existing().userId
+        && incoming().classId == existing().classId
+        && incoming().subjectId == existing().subjectId
+        && incoming().userId == request.auth.uid
+        && incoming().completedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'completedAt']);
+
+      allow delete: if isValidId(progressId) && (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid));
+    }
+
+    match /deviceSessions/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidDeviceSession(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email.lower()
+        && incoming().lastActiveAt == request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidDeviceSession(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().lastActiveAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['deviceId', 'deviceLabel', 'lastActiveAt', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /studentReports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().uid == request.auth.uid)
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && resource.data.uid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser()
+        && (isEnrolledStudent() || isAdmin())
+        && isValidId(reportId)
+        && isValidStudentReport(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().studentEmail == request.auth.token.email.lower()
+        && incoming().status == 'open'
+        && incoming().adminNote == ''
+        && incoming().resolvedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidStudentReport(incoming())
+        && incoming().uid == existing().uid
+        && incoming().studentEmail == existing().studentEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().resolvedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'resolvedBy', 'updatedAt'])
+          ) ||
+          (
+            isOwner(existing().uid)
+            && existing().status != 'resolved'
+            && incoming().status == existing().status
+            && incoming().adminNote == existing().adminNote
+            && incoming().resolvedBy == existing().resolvedBy
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reportType', 'subjectTitle', 'title', 'description', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Easy SSLC",
+  "description": "Kerala Class 10 SSLC learning platform with Student Classroom and Admin Course Management interfaces.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
